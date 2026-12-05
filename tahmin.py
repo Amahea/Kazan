@@ -447,11 +447,13 @@ def model_kur_gunlerden(gunler, onsel=None):
         "onsel": bool(onsel),       # havuz kullanildi mi (durum_metni icin)
         "sansurlu_gun": 0,          # urun tukendigi icin modele alinmayan gun
     }
-    # Sansurlu (urun tukenmis) gunler EKSIK GOZLEMDIR: talebin yalniz alt
-    # sinirini gosterirler, modeli asagi cekmesinler diye katsayi ogreniminde
-    # KULLANILMAZ. Yalnizca sansursuz ('gozlem') gunlerle ogrenilir.
-    gozlem = [g for g in gunler if not g.get("sansurlu")]
-    model["sansurlu_gun"] = len(gunler) - len(gozlem)
+    # Sansurlu (urun tukenmis) gunler EKSIK GOZLEMDIR: o gunun satisi talebin
+    # yalniz ALT SINIRIDIR. Bu gunleri atmak yanlis olur: urun en cok yogun
+    # gunlerde tukendigi icin atinca yuksek talepli gunler ayiklanir ve model
+    # talebi dusuk ogrenir (kontrollu deneyde olculdu). Bunun yerine talep
+    # "en az satis kadar" bilgisiyle tamamlanir (EM, bkz _sansurlu_tamamla).
+    model["sansurlu_gun"] = sum(1 for g in gunler if g.get("sansurlu"))
+    gozlem = _sansurlu_tamamla(gunler) if model["sansurlu_gun"] else gunler
     model["gozlem_gun"] = len(gozlem)
 
     kendi_yeterli = len(gozlem) >= EN_AZ_GUN
@@ -491,6 +493,63 @@ def model_kur_gunlerden(gunler, onsel=None):
             # Cold-start: kendi hata olcusu yok; makul bir baslangic aralik.
             model["hata_payi"] = model["ortalama"] * 0.25
     return model
+
+
+# ---------------------------------------------------------------- sansurlu tamamlama (EM)
+
+SANSUR_TUR = 5            # EM tur sayisi (birkac turda oturuyor)
+SANSUR_VARSAYILAN_SAPMA = 0.20   # tam gozlenen gun azken goreli sapma
+
+
+def _kesik_normal_ortalama(alt, ort, sapma):
+    """Talep ~ Normal(ort, sapma) iken 'talep >= alt' bilindiginde beklenen talep.
+
+    E[D | D >= s] = ort + sapma * phi(a) / (1 - Phi(a)),  a = (s - ort) / sapma.
+    Sansurlu (Tobit) modelin EM adimi budur: tukenen gunun talebi en az satis
+    kadardir ve modelin beklentisine gore ne kadar asmis olabilecegi eklenir.
+    """
+    if sapma <= 1e-9:
+        return max(alt, ort)
+    a = (alt - ort) / sapma
+    kuyruk = 0.5 * math.erfc(a / math.sqrt(2))          # 1 - Phi(a)
+    if kuyruk < 1e-12:
+        return alt + sapma / max(a, 1e-9)                # Mills orani yaklasimi
+    yogunluk = math.exp(-0.5 * a * a) / math.sqrt(2 * math.pi)
+    return max(alt, ort + sapma * yogunluk / kuyruk)
+
+
+def _sansurlu_tamamla(gunler):
+    """Tukenen gunlerin talebini EM ile tamamlanmis yeni gun listesi doner.
+
+    1) Tukenen gunlerde talep once satis kadar (alt sinir) kabul edilir.
+    2) Model butun gunlerle kurulur; tam gozlenen gunlerin goreli hatasindan
+       sapma olculur.
+    3) Her tukenen gun icin talep = E[talep | talep >= satis] (kesik normal).
+    4) 2-3 birkac tur tekrarlanir. Bilesen secimi (LOOCV) maliyetli oldugu icin
+       turlarda sabit tutulur; son veriyle model_kur_gunlerden yeniden secer.
+    """
+    tam = [g for g in gunler if not g.get("sansurlu")]
+    if len(gunler) < EN_AZ_GUN:
+        return list(gunler)
+    calisma = [dict(g) for g in gunler]
+    secim, _ = _ozellik_sec(calisma)
+    for _ in range(SANSUR_TUR):
+        m = _ham_kur(calisma, secim)
+        oranlar = []
+        for g in tam:
+            p = _uygula(m, g["sicaklik"], g["yagmur"], g["gun"], g["etiketler"])
+            if p > 1e-9:
+                oranlar.append(g["ciro"] / p - 1.0)
+        if len(oranlar) >= 5:
+            o = sum(oranlar) / len(oranlar)
+            goreli = math.sqrt(sum((r - o) ** 2 for r in oranlar) / len(oranlar))
+        else:
+            goreli = SANSUR_VARSAYILAN_SAPMA
+        for yeni, eski in zip(calisma, gunler):
+            if eski.get("sansurlu"):
+                p = _uygula(m, eski["sicaklik"], eski["yagmur"], eski["gun"], eski["etiketler"])
+                yeni["ciro"] = _kesik_normal_ortalama(eski["ciro"], p, goreli * max(p, 1e-9))
+    return calisma
 
 
 # ---------------------------------------------------------------- bilesen secimi (CV)
@@ -1506,8 +1565,8 @@ def durum_metni(model, baglanti=None):
         parcalar.append(C("özel gün etkisi çapraz doğrulamada seçilmedi"))
 
     if model.get("sansurlu_gun"):
-        parcalar.append(C("{n} gün ürün tükendiği için 'sansürlü' sayıldı ve modele "
-                          "alınmadı — o günlerde gerçek talep satıştan yüksek olabilir",
+        parcalar.append(C("{n} gün ürün tükendi; o günlerin satışı talebin alt sınırı "
+                          "sayıldı ve gerçek talep modelin beklentisiyle tamamlandı",
                           n=model["sansurlu_gun"]))
 
     return " · ".join(parcalar) + "."

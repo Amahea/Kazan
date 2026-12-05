@@ -133,6 +133,8 @@ SOZLUK = {
     "{ad} BİTTİ": "{ad} OUT OF STOCK",
     "{ad} bitmek üzere — yaklaşık {gun} günlük kaldı":
         "{ad} almost out — about {gun} days left",
+    "{ad} bitmek üzere — 1 günden az kaldı":
+        "{ad} almost out — less than 1 day left",
     "{ad} kritik seviyenin altında": "{ad} is below the critical level",
     "Elde {stok} {birim}": "{stok} {birim} in stock",
     "günde ortalama {gunluk} {birim} gidiyor":
@@ -1387,10 +1389,10 @@ SOZLUK = {
         "the temperature, rain and weekend effects from coefficients other shops "
         "have learned (coefficients only, never revenue). As your own data grows, "
         "the weight shifts to you.",
-    "{n} gün ürün tükendiği için 'sansürlü' sayıldı ve modele alınmadı — o "
-    "günlerde gerçek talep satıştan yüksek olabilir":
-        "{n} days were marked 'censored' because a product sold out and left out "
-        "of the model — on those days real demand may be higher than sales",
+    "{n} gün ürün tükendi; o günlerin satışı talebin alt sınırı sayıldı ve "
+    "gerçek talep modelin beklentisiyle tamamlandı":
+        "{n} days a product sold out; sales on those days were treated as a lower "
+        "bound and real demand was filled in from the model's expectation",
     "tükendi": "sold out",
     "sansürlü": "censored",
     "sıcaklığı aldı: her 1 derece günlük ciroyu ortalama {deger} birim değiştiriyor":

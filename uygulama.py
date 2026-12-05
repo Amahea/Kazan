@@ -107,6 +107,43 @@ def mik(deger, basamak=2):
     return metin or "0"
 
 
+# Ekranda miktarlar kesirli yazilmaz: sayilan seyler (adet, dilim, tepsi, gun...)
+# tam sayiya yuvarlanir. kg/litre 1'in altindaysa "0 kg" demek yerine gram/ml'ye
+# cevrilir (0,26 kg -> 260 gram). Hesaplar ve form kutulari tam degerle kalir.
+_KUCUK_BIRIM = {"kg": "gram", "kilo": "gram", "litre": "ml", "lt": "ml", "l": "ml"}
+
+
+def _yuvarla(deger):
+    deger = deger or 0
+    sayi = int(abs(deger) + 0.5)
+    return -sayi if deger < 0 else sayi
+
+
+def tam(deger):
+    """Birimsiz miktar/gun/parti sayisi: tam sayi olarak yazar."""
+    return mik(_yuvarla(deger), 0)
+
+
+def olcek(birim, *degerler):
+    """Ayni cumlede ayni birimle yazilacak degerler icin ortak birim ve carpan."""
+    kucuk = _KUCUK_BIRIM.get((birim or "").strip().lower())
+    if kucuk and degerler and 0.0005 <= max(abs(d or 0) for d in degerler) < 0.9995:
+        return kucuk, 1000
+    return birim, 1
+
+
+def olcu(deger, birim):
+    """(sayi metni, birim) - yuvarlanmis, gerekirse grama/ml'ye cevrilmis."""
+    yeni_birim, carpan = olcek(birim, deger)
+    return tam((deger or 0) * carpan), yeni_birim
+
+
+def olcu_yaz(deger, birim):
+    """'260 gram' / '15 adet' - birim HTML icin kacirilmis."""
+    sayi, b = olcu(deger, birim)
+    return f"{sayi} {kacir(b)}"
+
+
 def kacir(metin):
     return html.escape(str(metin), quote=True)
 
@@ -615,7 +652,7 @@ def yan_panel(baglanti):
         satirlar = "".join(
             f'<div class="yan-satir"><div>{kacir(oneri["kalem"]["ad"])}'
             f'<div class="bos" style="font-size:13px">'
-            f'{C("{miktar} {birim} açık", miktar=mik(oneri["acik"], 1), birim=kacir(oneri["kalem"]["birim"]))}'
+            f'{C("{miktar} {birim} açık", miktar=olcu(oneri["acik"], oneri["kalem"]["birim"])[0], birim=kacir(olcu(oneri["acik"], oneri["kalem"]["birim"])[1]))}'
             f'</div></div>'
             f'<div class="sag"><b>{oneri["parti"]} '
             f'{kacir(oneri["parti_ad"])}</b></div></div>'
@@ -876,10 +913,10 @@ def sayfa_bugun(baglanti, sorgu):
         alt = ""
         if kalem["koli_adet"] > 0:
             alt = C("yaklaşık {n} {koli}",
-                    n=mik(kalem["stok"] / kalem["koli_adet"], 1),
+                    n=tam(kalem["stok"] / kalem["koli_adet"]),
                     koli=kacir(kalem["koli_ad"]))
         kutular += kutu(f'{C("Hazır")} {kalem["ad"]}',
-                        f'{mik(kalem["stok"], 1)} {kacir(kalem["birim"])}', "mavi", alt)
+                        olcu_yaz(kalem["stok"], kalem["birim"]), "mavi", alt)
 
     plan = menuler.oneri(baglanti)
     # Gecis yaklasirken kapanacak cesit icin "1 kazan uret" demek, gecisten
@@ -895,15 +932,23 @@ def sayfa_bugun(baglanti, sorgu):
             if satir["seviye"] == "bitti":
                 basli = C("{ad} BİTTİ", ad=kalem['ad'])
             elif satir["kalan_gun"] is not None:
-                basli = C("{ad} bitmek üzere — yaklaşık {gun} günlük kaldı",
-                          ad=kalem['ad'], gun=mik(satir['kalan_gun'], 1))
+                # Kesirli gun ("1,4 günlük") yerine tam gune yuvarla; 0'a
+                # yuvarlananda "0 günlük" BİTTİ gibi okunur, "1 günden az" de.
+                gun = int(satir["kalan_gun"] + 0.5)
+                if gun < 1:
+                    basli = C("{ad} bitmek üzere — 1 günden az kaldı", ad=kalem['ad'])
+                else:
+                    basli = C("{ad} bitmek üzere — yaklaşık {gun} günlük kaldı",
+                              ad=kalem['ad'], gun=gun)
             else:
                 basli = C("{ad} kritik seviyenin altında", ad=kalem['ad'])
             detay = C("Elde {stok} {birim}",
-                      stok=mik(satir['stok']), birim=kacir(kalem['birim']))
+                      stok=olcu(satir['stok'], kalem['birim'])[0],
+                      birim=kacir(olcu(satir['stok'], kalem['birim'])[1]))
             if satir["gunluk"] > 0:
                 detay += " · " + C("günde ortalama {gunluk} {birim} gidiyor",
-                                   gunluk=mik(satir['gunluk']), birim=kacir(kalem['birim']))
+                                   gunluk=olcu(satir['gunluk'], kalem['birim'])[0],
+                                   birim=kacir(olcu(satir['gunluk'], kalem['birim'])[1]))
             if satir["parti"]:
                 # Uretilenler tam kazanla: "1 kazan üret (122 kg çıkar)".
                 p = satir["parti"]
@@ -911,12 +956,12 @@ def sayfa_bugun(baglanti, sorgu):
                           + C("{sayi} {parti} üret", sayi=p['sayi'],
                               parti=kacir(p['parti_ad'])) + "</b> "
                           + C("({cikacak} {birim} çıkar, yaklaşık {tutar})",
-                              cikacak=mik(p['cikacak'], 1),
-                              birim=kacir(kalem['birim']), tutar=para(satir['tutar'])))
+                              cikacak=olcu(p['cikacak'], kalem['birim'])[0],
+                              birim=kacir(olcu(p['cikacak'], kalem['birim'])[1]), tutar=para(satir['tutar'])))
             elif satir["onerilen"] > 0:
                 detay += (" · <b>"
-                          + C("{miktar} {birim} {eylem}", miktar=mik(satir['onerilen']),
-                              birim=kacir(kalem['birim']), eylem=C(satir['eylem'])) + "</b> "
+                          + C("{miktar} {birim} {eylem}", miktar=olcu(satir['onerilen'], kalem['birim'])[0],
+                              birim=kacir(olcu(satir['onerilen'], kalem['birim'])[1]), eylem=C(satir['eylem'])) + "</b> "
                           + C("(yaklaşık {tutar})", tutar=para(satir['tutar'])))
             if kalem["tedarikci"]:
                 detay += f" · {kacir(kalem['tedarikci'])}"
@@ -935,7 +980,7 @@ def sayfa_bugun(baglanti, sorgu):
     if satislar:
         satirlar = "".join(
             f"<tr><td>{kacir(s['ad'])}</td>"
-            f"<td class='sag'>{mik(s['miktar'])} {kacir(s['birim'])}</td>"
+            f"<td class='sag'>{olcu_yaz(s['miktar'], s['birim'])}</td>"
             f"<td class='sag'>{para(s['tutar'])}</td></tr>" for s in satislar
         )
         satis_karti = (f'<div class="kart"><h2>{C("Bugün girilen satışlar")}</h2><table>'
@@ -998,12 +1043,12 @@ def _sayim_alani(kalem, onceki):
             f'style="width:70px" title="{kacir(kalem["koli_ad"])}"> '
             f'<span class="fiyat">{kacir(kalem["koli_ad"])} +</span> '
         )
-    ek = (f' · 1 {kacir(kalem["koli_ad"])} = {mik(kalem["koli_adet"])}'
+    ek = (f' · 1 {kacir(kalem["koli_ad"])} = {tam(kalem["koli_adet"])}'
           if kalem["koli_adet"] > 0 else "")
     return (
         f'<div class="giris-satir"><div class="ad"><b>{kacir(kalem["ad"])}</b>'
-        f'<div class="fiyat">{C("rafta olması gereken")}: {mik(onceki["stok"])} '
-        f'{kacir(kalem["birim"])}{ek}</div></div>'
+        f'<div class="fiyat">{C("rafta olması gereken")}: {olcu_yaz(onceki["stok"], kalem["birim"])}'
+        f'{ek}</div></div>'
         f'<div style="white-space:nowrap">{koli_kutusu}'
         f'<input type="number" step="any" min="0" inputmode="decimal" '
         f'name="adet_{kalem["id"]}" value="{mik(onceki["adet"])}" placeholder="0" '
@@ -1016,8 +1061,8 @@ def _bitti_alani(kalem, stok, isaretli):
     kalan_koli = (stok / kalem["koli_adet"]) if kalem["koli_adet"] > 0 else 0
     return (
         f'<div class="giris-satir"><div class="ad"><b>{kacir(kalem["ad"])}</b>'
-        f'<div class="fiyat">{C("elde yaklaşık")} {mik(kalan_koli, 1)} {kacir(kalem["koli_ad"])} '
-        f'({mik(stok)} {kacir(kalem["birim"])})</div></div>'
+        f'<div class="fiyat">{C("elde yaklaşık")} {tam(kalan_koli)} {kacir(kalem["koli_ad"])} '
+        f'({olcu_yaz(stok, kalem["birim"])})</div></div>'
         f'{kutucuk("bitti_" + str(kalem["id"]), isaretli, C("bir {koli} bitti", koli=kalem["koli_ad"]))}'
         f'</div>'
     )
@@ -1117,7 +1162,7 @@ def _sayim_sonucu(baglanti, tarih, sayim):
     ).fetchall()
     satirlar = "".join(
         f"<tr><td>{kacir(k['ad'])}</td>"
-        f"<td class='sag'>{mik(k['miktar'])} {kacir(k['birim'])}</td>"
+        f"<td class='sag'>{olcu_yaz(k['miktar'], k['birim'])}</td>"
         f"<td class='sag'>{para(k['tutar'])}</td>"
         f"<td class='sag'>{para(k['tutar'] - k['maliyet'])}</td></tr>"
         for k in kayitlar
@@ -1140,8 +1185,8 @@ def _sayim_sonucu(baglanti, tarih, sayim):
         buyuk = fark["koli_adet"] or 1
         if abs(fark["miktar"]) < buyuk * 0.1:
             continue
-        miktar = mik(abs(fark["miktar"]), 1)
-        birim = kacir(fark["birim"])
+        miktar, birim = olcu(abs(fark["miktar"]), fark["birim"])
+        birim = kacir(birim)
         ad = kacir(fark["ad"])
         if fark["miktar"] < 0:
             an = tahmin_modulu.fire_anomalisi(
@@ -1155,9 +1200,11 @@ def _sayim_sonucu(baglanti, tarih, sayim):
                                  "da olağandışı bir kayıp olabilir; kontrol etmekte fayda var.",
                                  gun=an["gun"], miktar=miktar, birim=birim)
                 else:
+                    f_birim, f_carpan = olcek(fark["birim"], an["medyan"], an["ust_cit"])
                     normal = C("son {gun} günde genelde {medyan} {birim} civarı; normal üst "
-                               "sınır {ust} {birim}", gun=an["gun"], birim=birim,
-                               medyan=mik(an["medyan"], 1), ust=mik(an["ust_cit"], 1))
+                               "sınır {ust} {birim}", gun=an["gun"], birim=kacir(f_birim),
+                               medyan=tam(an["medyan"] * f_carpan),
+                               ust=tam(an["ust_cit"] * f_carpan))
                     aciklama = C("Bu kalemde fire {normal}. Bugün {miktar} {birim} çıktı — "
                                  "dağılımdan {z} kat sapma. Bir sayım/üretim hatası ya da "
                                  "olağandışı bir kayıp olabilir; kontrol etmekte fayda var.",
@@ -1221,8 +1268,8 @@ def sayfa_satis_giris(baglanti, sorgu):
         stok_notu = ""
         if kalem["takip"]:
             stok_notu = " · " + C("elde {stok} {birim}",
-                                  stok=mik(stok.get(kalem["id"], 0.0)),
-                                  birim=kacir(kalem["birim"]))
+                                  stok=olcu(stok.get(kalem["id"], 0.0), kalem["birim"])[0],
+                                  birim=kacir(olcu(stok.get(kalem["id"], 0.0), kalem["birim"])[1]))
         satirlar += (
             f'<div class="giris-satir"><div class="ad"><b>{kacir(kalem["ad"])}</b>'
             f'<div class="fiyat">{para(kalem["fiyat"])} / {kacir(kalem["birim"])}'
@@ -1244,7 +1291,7 @@ def sayfa_satis_giris(baglanti, sorgu):
     ).fetchall()
     kayit_satirlari = "".join(
         f"<tr><td>{kacir(s['ad'])}</td>"
-        f"<td class='sag'>{mik(s['miktar'])} {kacir(s['birim'])}</td>"
+        f"<td class='sag'>{olcu_yaz(s['miktar'], s['birim'])}</td>"
         f"<td class='sag'>{para(s['tutar'])}</td>"
         f"<td class='sag'>{para(s['tutar'] - s['maliyet'])}</td>"
         f"<td class='sag'>{_sil_dugmesi('satis', s['id'], _dogrudan_adres(tarih))}</td></tr>"
@@ -1293,11 +1340,11 @@ def sayfa_uretim(baglanti, sorgu):
         durum = ""
         if parti is not None:
             durum = (" — " + C("MALZEME YOK") if parti < 1
-                     else " — " + C("en fazla {n} parti", n=mik(parti, 1)))
+                     else " — " + C("en fazla {n} parti", n=int(parti)))
         secenekler.append((
             r["id"],
             f"{r['urun_ad']}{' - ' + r['ad'] if r['ad'] else ''}"
-            f" (1 {r['parti_ad']} = {mik(r['verim'])} {r['birim']}){durum}"))
+            f" (1 {r['parti_ad']} = {olcu(r['verim'], r['birim'])[0]} {olcu(r['verim'], r['birim'])[1]}){durum}"))
 
     if not secenekler:
         giris = ('<p class="bos">'
@@ -1324,8 +1371,8 @@ def sayfa_uretim(baglanti, sorgu):
         satirlar = "".join(
             f"<tr><td>{kacir(k['urun_ad'])}"
             f"{' - ' + kacir(k['recete_ad']) if k['recete_ad'] else ''}</td>"
-            f"<td class='sag'>{mik(k['sayi'])} {kacir(k['parti_ad'] or C('parti'))}</td>"
-            f"<td class='sag'>{mik(k['miktar'], 1)} {kacir(k['birim'])}</td>"
+            f"<td class='sag'>{tam(k['sayi'])} {kacir(k['parti_ad'] or C('parti'))}</td>"
+            f"<td class='sag'>{olcu_yaz(k['miktar'], k['birim'])}</td>"
             f"<td class='sag'>{para(k['maliyet'])}</td>"
             f"<td class='sag'>{_sil_dugmesi('uretim', k['id'], '/uretim?tarih=' + tarih)}</td></tr>"
             for k in kayitlar
@@ -1367,7 +1414,7 @@ def _kapasite_karti(baglanti, receteler, kapasiteler):
             kisit = C("{kisit} bitti", kisit=kacir(kapasite['kisit']))
         else:
             renk = "yesil" if parti >= 2 else "mavi"
-            durum = (f"<b class='{renk}'>{mik(parti, 1)} "
+            durum = (f"<b class='{renk}'>{int(parti)} "
                      f"{kacir(recete['parti_ad'])}</b>")
             kisit = C("önce {kisit} biter", kisit=kacir(kapasite['kisit']))
         satirlar += (f"<tr><td>{kacir(ad)}</td><td class='sag'>{durum}</td>"
@@ -1404,7 +1451,7 @@ def sayfa_stok(baglanti, sorgu):
                              f"<td class='sag gri' colspan='4'>{C('stok tutulmuyor')}</td></tr>")
                 continue
             gunluk = hesap.gunluk_tuketim(baglanti, kalem["id"], ortalama_gun)
-            kalan = (C("{n} gün", n=mik(kalem['stok'] / gunluk, 1)) if gunluk > 0 else "—")
+            kalan = (C("{n} gün", n=tam(kalem['stok'] / gunluk)) if gunluk > 0 else "—")
             renk = ""
             if kalem["stok"] <= 0:
                 renk = ' style="color:#c1392b;font-weight:600"'
@@ -1413,15 +1460,15 @@ def sayfa_stok(baglanti, sorgu):
             toplam_deger += kalem["deger"]
             satirlar += (
                 f"<tr><td>{kacir(kalem['ad'])}</td>"
-                f"<td class='sag'{renk}>{mik(kalem['stok'])} {kacir(kalem['birim'])}</td>"
-                f"<td class='sag'>{mik(kalem['kritik_seviye'])}</td>"
+                f"<td class='sag'{renk}>{olcu_yaz(kalem['stok'], kalem['birim'])}</td>"
+                f"<td class='sag'>{olcu_yaz(kalem['kritik_seviye'], kalem['birim'])}</td>"
                 f"<td class='sag'>{kalan}</td>"
                 f"<td class='sag'>{para(kalem['deger'])}</td></tr>"
             )
 
     duzeltme_gruplari = [
         (baslik, [(k["id"], C("{ad} (kayıtta {stok} {birim})",
-                              ad=k['ad'], stok=mik(k['stok']), birim=k['birim']))
+                              ad=k['ad'], stok=olcu(k['stok'], k['birim'])[0], birim=olcu(k['stok'], k['birim'])[1]))
                   for k in grup if k["takip"]])
         for baslik, grup in hesap.ture_gore(liste)
     ]
@@ -1468,7 +1515,7 @@ def sayfa_para(baglanti, sorgu):
     ).fetchall()
     alim_satirlari = "".join(
         f"<tr><td>{kacir(a['tarih'])}</td><td>{kacir(a['ad'])}</td>"
-        f"<td class='sag'>{mik(a['miktar'])} {kacir(a['birim'])}</td>"
+        f"<td class='sag'>{olcu_yaz(a['miktar'], a['birim'])}</td>"
         f"<td class='sag'>{para(a['tutar'])}</td>"
         f"<td>{C('peşin') if a['odeme'] == 'pesin' else C('veresiye')}</td>"
         f"<td class='sag'>{_sil_dugmesi('alim', a['id'], '/para')}</td></tr>"
@@ -2014,14 +2061,14 @@ def sayfa_ozet(baglanti, sorgu):
     urun_cubuklari = grafik.cubuk_listesi(
         [(u["ad"], para(u["kar"]), grafik.oran(u["kar"], en_yuksek_kar),
           C("{ad} — {miktar} {birim} satıldı, ciro {ciro}, kâr {kar}",
-            ad=u['ad'], miktar=mik(u['miktar']), birim=u['birim'],
+            ad=u['ad'], miktar=olcu(u['miktar'], u['birim'])[0], birim=olcu(u['miktar'], u['birim'])[1],
             ciro=para(u['ciro']), kar=para(u['kar'])))
          for u in urunler[:KISA_LISTE]],
         grafik.MAVI,
         C("Ürünler kâra göre sıralı; çubuk uzunluğu en çok kazandırana oranla."))
     urun_satirlari = [
         f"<tr><td>{kacir(u['ad'])}</td>"
-        f"<td class='sag'>{mik(u['miktar'])} {kacir(u['birim'])}</td>"
+        f"<td class='sag'>{olcu_yaz(u['miktar'], u['birim'])}</td>"
         f"<td class='sag'>{para(u['ciro'])}</td>"
         f"<td class='sag'>{para(u['kar'])}</td></tr>"
         for u in urunler
@@ -2200,7 +2247,7 @@ def sayfa_tahmin(baglanti, sorgu):
             if kalem is None or miktar < 0.05:
                 continue
             satir_html += (f"<tr><td>{kacir(kalem['ad'])}</td>"
-                           f"<td class='sag'>{mik(miktar, 1)} {kacir(kalem['birim'])}</td></tr>")
+                           f"<td class='sag'>{olcu_yaz(miktar, kalem['birim'])}</td></tr>")
         if satir_html:
             kirilim += (f"<h3>"
                         + C("{gun} — ne kadar satılır", gun=kacir(C(gun['gun_adi'])))
@@ -2211,31 +2258,34 @@ def sayfa_tahmin(baglanti, sorgu):
         if oneri["acik"] <= 0:
             durum = (f"<span class='yesil'>"
                      + C("elde yeterli var ({n} {birim})",
-                         n=mik(oneri['elde'], 1), birim=kacir(oneri['kalem']['birim']))
+                         n=olcu(oneri['elde'], oneri['kalem']['birim'])[0],
+                         birim=kacir(olcu(oneri['elde'], oneri['kalem']['birim'])[1]))
                      + "</span>")
         else:
-            birim = kacir(oneri["kalem"]["birim"])
+            u_birim, u_carpan = olcek(oneri["kalem"]["birim"], oneri["acik"],
+                                      oneri["cikacak"], oneri["artacak"])
+            birim = kacir(u_birim)
             # Tam kazan cirpildigi icin cikan miktar acigi asabiliyor; artan
             # yaziliyor ki dukkan bilerek fazla uretti gorsun.
-            artan = (C(", {n} {birim} artar", n=mik(oneri['artacak'], 1), birim=birim)
+            artan = (C(", {n} {birim} artar", n=tam(oneri['artacak'] * u_carpan), birim=birim)
                      if oneri["artacak"] > 0.05 else "")
             durum = (f"<b>" + C("{sayi} {parti} üret", sayi=oneri['parti'],
                                 parti=kacir(oneri['parti_ad'])) + "</b> "
                      f"<div class='bos' style='font-size:13px'>"
                      + C("{acik} {birim} açık → {cikacak} {birim} çıkar",
-                         acik=mik(oneri['acik'], 1), birim=birim,
-                         cikacak=mik(oneri['cikacak'], 1)) + f"{artan}</div>")
-        birim_ad = kacir(oneri["kalem"]["birim"])
-        gereken_html = f"{mik(oneri['gereken'], 1)} {birim_ad}"
+                         acik=tam(oneri['acik'] * u_carpan), birim=birim,
+                         cikacak=tam(oneri['cikacak'] * u_carpan)) + f"{artan}</div>")
+        g_birim, g_carpan = olcek(oneri["kalem"]["birim"], oneri["gereken"])
+        gereken_html = f"{tam(oneri['gereken'] * g_carpan)} {kacir(g_birim)}"
         ort = oneri.get("ortalama", oneri["gereken"])
         # Gazeteci cocuk hedefi ortalamadan belirgin ayrisiyorsa nokta tahmini de goster.
         if abs(oneri["gereken"] - ort) > max(0.05 * max(ort, 1.0), 0.05):
             gereken_html += (f"<div class='bos' style='font-size:13px'>"
-                             + C("ortalama {n}", n=mik(ort, 1)) + "</div>")
+                             + C("ortalama {n}", n=tam(ort * g_carpan)) + "</div>")
         uretim_html += (
             f"<tr><td>{kacir(oneri['kalem']['ad'])}</td>"
             f"<td class='sag'>{gereken_html}</td>"
-            f"<td class='sag'>{mik(oneri['elde'], 1)}</td>"
+            f"<td class='sag'>{tam(oneri['elde'] * g_carpan)}</td>"
             f"<td class='sag'>{durum}</td></tr>"
         )
     uretim_karti = ""
@@ -2646,7 +2696,7 @@ def _gecis_ozeti(plan):
     if uretilen:
         satirlar.append(
             f'<div class="detay"><b>{C("Kapanacak çeşitlerden yeni üretim yapma.")}</b> {C("Elde")} '
-            + ", ".join(f"{kacir(k['kalem']['ad'])} {mik(k['elde'], 1)} {kacir(k['kalem']['birim'])}"
+            + ", ".join(f"{kacir(k['kalem']['ad'])} {olcu_yaz(k['elde'], k['kalem']['birim'])}"
                         for k in sorted(uretilen, key=lambda k: -k["elde"])[:4])
             + (C(" ve {n} çeşit daha", n=len(uretilen) - 4) if len(uretilen) > 4 else "")
             + f" {C('var.')}</div>")
@@ -2675,18 +2725,19 @@ def _gecis_plani_karti(plan):
         birim = kacir(kalem["birim"])
         biter = "—"
         if k["biter"] is not None and k["elde"] > 0:
-            biter = C("{n} gün", n=mik(k['biter'], 1))
+            biter = C("{n} gün", n=tam(k['biter']))
         gecmis = "—"
         if k["gecmis_gun"] >= menuler.EN_AZ_GECMIS:
-            gecmis = (f"{mik(k['gecmis_ort'], 2)} {birim} "
+            m_birim, m_carpan = olcek(kalem["birim"], k['gecmis_ort'], k['genel_ort'])
+            gecmis = (f"{tam(k['gecmis_ort'] * m_carpan)} {kacir(m_birim)} "
                       f"<span class='bos' style='font-size:13px'>"
                       + C("(normalde {ort}, {gun} gün)",
-                          ort=mik(k['genel_ort'], 2), gun=k['gecmis_gun']) + "</span>")
+                          ort=tam(k['genel_ort'] * m_carpan), gun=k['gecmis_gun']) + "</span>")
         kapanan_satirlar += (
             f"<tr><td>{kacir(kalem['ad'])}"
             + (f" <span class='rozet'>{C('üretme')}</span>" if k["uretme"] and k["elde"] > 0 else "")
-            + f"</td><td class='sag'>{mik(k['elde'], 1) + ' ' + birim if kalem['takip'] else '—'}</td>"
-            f"<td class='sag'>{mik(k['gunluk'], 2)} {birim}</td><td class='sag'>{biter}</td>"
+            + f"</td><td class='sag'>{olcu_yaz(k['elde'], kalem['birim']) if kalem['takip'] else '—'}</td>"
+            f"<td class='sag'>{olcu_yaz(k['gunluk'], kalem['birim'])}</td><td class='sag'>{biter}</td>"
             f"<td class='sag'>{gecmis}</td></tr>")
     artacak = [k for k in plan["kapananlar"] if k["artacak"] > 0.05]
     artacak_notu = ""
@@ -2695,20 +2746,20 @@ def _gecis_plani_karti(plan):
             f'<p class="bos" style="margin-top:8px">'
             + C("Bugünkü satış hızıyla {gun} günde bitmeyecekler: ", gun=plan["kalan_gun"])
             + ", ".join(
-                f"{kacir(k['kalem']['ad'])} (~{mik(k['artacak'], 1)} {kacir(k['kalem']['birim'])})"
+                f"{kacir(k['kalem']['ad'])} (~{olcu_yaz(k['artacak'], k['kalem']['birim'])})"
                 for k in sorted(artacak, key=lambda k: -k["artacak"])[:6])
             + C(". Geçişten sonra da satılabilirler; ürün kapanınca stoğu silinmez.") + "</p>")
 
     acilan = "".join(
         f"<tr><td>{kacir(a['kalem']['ad'])}</td><td class='sag'>"
-        + (f"{mik(a['gunluk'], 1)} {kacir(a['kalem']['birim'])}" if a["gunluk"]
+        + (olcu_yaz(a['gunluk'], a['kalem']['birim']) if a["gunluk"]
            else f"<span class='bos'>{C('ilk kez açılıyor')}</span>") + "</td></tr>"
         for a in plan["acilanlar"])
 
     alinacak = "".join(
         f"<tr><td>{kacir(a['kalem']['ad'])}</td>"
-        + (f"<td class='sag'>{mik(a['elde'], 2)}</td><td class='sag'><b>{mik(a['eksik'], 2)} "
-           f"{kacir(a['kalem']['birim'])}</b></td>" if a["eksik"] is not None else
+        + (f"<td class='sag'>{olcu_yaz(a['elde'], a['kalem']['birim'])}</td>"
+           f"<td class='sag'><b>{olcu_yaz(a['eksik'], a['kalem']['birim'])}</b></td>" if a["eksik"] is not None else
            f"<td class='sag'>0</td><td class='sag'><b>{C('stokta yok')}</b></td>")
         + f"<td>{kacir(a['kalem']['tedarikci'])}</td></tr>"
         for a in plan["alinacaklar"])
@@ -2929,7 +2980,7 @@ def sayfa_kalemler(baglanti, sorgu):
                 f"<td class='sag'>{kacir(kalem['birim'])}</td>"
                 f"<td class='sag'>{para(kalem['birim_fiyat']) if kalem['alinir'] else '—'}</td>"
                 f"<td class='sag'>{para(kalem['fiyat']) if kalem['satilir'] else '—'}</td>"
-                f"<td class='sag'>{mik(kalem['stok']) if kalem['takip'] else '—'}</td>"
+                f"<td class='sag'>{tam(kalem['stok']) if kalem['takip'] else '—'}</td>"
                 f"<td class='sag'><a href='/kalem?id={kalem['id']}'>düzenle</a></td></tr>"
             )
     if not satirlar:
@@ -2982,7 +3033,8 @@ def sayfa_kalem(baglanti, sorgu):
     stok = hesap.stoklar(baglanti).get(kalem_id, 0.0)
     para_ad = kacir(para_birimi())
     ust_bilgi = C("{rozet} · stokta {stok} {birim} · birim maliyeti {maliyet}",
-                  rozet=rozetler(kalem), stok=mik(stok), birim=kacir(kalem['birim']),
+                  rozet=rozetler(kalem), stok=olcu(stok, kalem['birim'])[0],
+                  birim=kacir(olcu(stok, kalem['birim'])[1]),
                   maliyet=para(hesap.birim_maliyet(baglanti, kalem_id)))
     dagit_et = C("Satılmaz ama harcanır — tutarını günün satışlarına paylaştır "
                  "(kaşık, peçete)")
@@ -3125,8 +3177,8 @@ def sayfa_ayarlar(baglanti, sorgu):
             satis = f"{kalem['fiyat']:.2f}"
             fiyat_satirlari += (
                 f"<tr><td>{kacir(kalem['ad'])}"
-                f"<div class='bos' style='font-size:13px'>{mik(kalem['stok'])} "
-                f"{kacir(kalem['birim'])} var</div></td>"
+                f"<div class='bos' style='font-size:13px'>{olcu_yaz(kalem['stok'], kalem['birim'])} "
+                f"var</div></td>"
                 f"<td>{sayi_alani('bfiyat_' + str(kalem['id']), alis, min='0')}</td>"
                 f"<td>{sayi_alani('sfiyat_' + str(kalem['id']), satis, min='0')}</td>"
                 f"<td>{sayi_alani('kritik_' + str(kalem['id']), mik(kalem['kritik_seviye']), min='0')}</td>"
@@ -3376,7 +3428,7 @@ def islem_uretim(baglanti, veri):
     eksikler = hesap.recete_eksikleri(baglanti, recete_id, adet)
     if eksikler:
         detay = ", ".join(
-            f"{e['ad']} ({mik(e['eksik'])} {e['birim']} eksik, elde {mik(e['elde'])})"
+            f"{e['ad']} ({olcu(e['eksik'], e['birim'])[0]} {olcu(e['eksik'], e['birim'])[1]} eksik, elde {olcu(e['elde'], e['birim'])[0]} {olcu(e['elde'], e['birim'])[1]})"
             for e in eksikler
         )
         return adres, "!" + C("Üretim yapılmadı, malzeme yetmiyor: {detay}", detay=detay)
@@ -3400,7 +3452,7 @@ def islem_alim(baglanti, veri):
         sayi(veri.get("tutar", ["0"])[0]), veri.get("odeme", ["veresiye"])[0],
     )
     return "/para", C("Alım kaydedildi ({miktar} {birim} stoğa girdi).",
-                      miktar=mik(miktar), birim=kalem['birim'])
+                      miktar=olcu(miktar, kalem['birim'])[0], birim=olcu(miktar, kalem['birim'])[1])
 
 
 def islem_gider(baglanti, veri):
@@ -3465,7 +3517,7 @@ def islem_stok_duzelt(baglanti, veri):
         baglanti, hesap.bugun(), int(sayi(veri.get("kalem_id", ["0"])[0])),
         sayi(veri["miktar"][0]),
     )
-    return "/stok", C("Stok düzeltildi ({fark} fark kaydedildi).", fark=mik(fark))
+    return "/stok", C("Stok düzeltildi ({fark} fark kaydedildi).", fark=tam(fark))
 
 
 def islem_kalem_ekle(baglanti, veri):
