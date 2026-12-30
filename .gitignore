@@ -33,3 +33,11 @@ dagitim/*.zip
 
 # Dükkanlar arası öğrenmenin ürettiği ortak katsayı havuzu (veri, kod değil)
 ortak_katsayilar.json
+
+# Yalniz bu bilgisayarda kalan notlar ve simulasyon betikleri (GitHub'a gitmez)
+GUNCELLEME.md
+HATIRLATMALAR.md
+ILERLEME.md
+OKU-BENI.md
+simulasyon.py
+simulasyon_dukkanlar.py
